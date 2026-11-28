@@ -34,7 +34,7 @@ with st.sidebar:
         s.auth.sign_out(); st.session_state.clear(); st.rerun()
 uid=st.session_state.uid
 try:
-    topics=s.table('topics').select('*').eq('published',True).execute().data
+    topics=s.table('topics').select('*').eq('published',True).order('deadline').order('id').execute().data
     votes=s.table('votes').select('*').eq('user_id',uid).execute().data if uid else []
 except Exception:
     st.error('数据库连接失败，请检查配置及SQL。'); st.stop()
@@ -46,7 +46,8 @@ with a:
     if not active: st.info('等待管理员审核并发布真实市场。')
     for t in active[:10]:
         with st.container(border=True):
-            st.caption(t['category']); st.subheader(t['title']); st.caption('截止：'+t['deadline']); st.write(t['rules'])
+            st.caption(t['category']); st.subheader(t['title']); st.caption('截止：'+t['deadline']); 
+            with st.expander('结果判定规则'): st.write(t['rules'])
             if t['id'] not in vm:
                 cols=st.columns(3)
                 for col,(label,val) in zip(cols,[('会','yes'),('不会','no'),('暂不判断','unsure')]):
@@ -55,7 +56,12 @@ with a:
                         except Exception: st.error('投票未保存，请刷新重试。')
                 st.caption('投票后揭晓')
             else:
-                r=s.rpc('reveal',{'p_id':t['id']}).execute().data; h=r['history']; n=r['yes']+r['no']; x,y=st.columns(2)
+                try:
+                    r=s.rpc('reveal',{'p_id':t['id']}).execute().data
+                except Exception:
+                    st.warning('结果暂时无法读取，请稍后重试。'); continue
+                st.caption('你的判断：'+{'yes':'会','no':'不会','unsure':'暂不判断'}[vm[t['id']]['choice']])
+                h=r['history']; n=r['yes']+r['no']; x,y=st.columns(2)
                 x.metric('海外市场概率',f"{h[-1]['probability']:.0%}" if h and h[-1]['probability'] is not None else '暂无')
                 y.metric('本站看好比例',f"{r['yes']/n:.0%}" if n else '暂无'); st.caption(f'有效判断 {n} 人；暂不判断 {r["unsure"]} 人')
                 if h:
