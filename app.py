@@ -107,13 +107,21 @@ with st.expander('我的账号 · 已登录' if registered else '我的账号 ·
             st.rerun()
         except Exception as exc: report(exc)
 try:
-    topics=s.table('topics').select('*').eq('published',True).order('deadline').order('id').execute().data
+    topics=s.table('topics').select('*').order('deadline').order('id').execute().data
     votes=s.table('votes').select('*').eq('user_id',uid).execute().data if uid else []
 except Exception:
     st.error('数据库读取失败，请检查配置及SQL。'); st.stop()
 vm={v['topic_id']:v for v in votes}
 now=datetime.now(timezone.utc)
-active=[t for t in topics if not t['result'] and dt(t['deadline'])>now]
+active=[t for t in topics if t['published'] and not t['result'] and dt(t['deadline'])>now]
+is_admin=False
+if registered:
+    try: is_admin=bool(s.rpc('is_admin').execute().data)
+    except Exception: pass
+if is_admin and st.sidebar.checkbox('进入运营后台'):
+    from admin_panel import panel
+    panel(s)
+    st.stop()
 a,b,c=st.tabs(['今日预测','结果揭晓','我的成绩'])
 with a:
     done = sum(t['id'] in vm for t in active)
@@ -133,7 +141,10 @@ with a:
             countdown = f'剩余约 {int(remaining // 86400)} 天' if remaining >= 86400 else '不足24小时'
             st.caption(f"{t['category']}  ·  {countdown}")
             cover = Path(__file__).resolve().parent / 'images' / (str(t['id']) + '.webp')
-            if cover.is_file():
+            if t.get('cover_url'):
+                st.image(t['cover_url'], use_container_width=True)
+                st.caption('AI生成示意图，不代表预测结果')
+            elif cover.is_file():
                 st.image(str(cover), use_container_width=True)
                 st.caption('AI生成示意图，不代表预测结果')
             st.subheader(t['title'])
@@ -173,11 +184,12 @@ with a:
                         st.altair_chart(chart,use_container_width=True)
                     else: st.caption('历史数据不足两天，暂不绘制趋势图。')
 with b:
-    resolved=[t for t in topics if t['result']]
+    resolved=[t for t in topics if t['published'] and t['result']]
     if not resolved: st.info('暂无已揭晓话题。')
     for t in resolved:
         with st.container(border=True):
             st.write(t['title']); st.write('最终结果：'+CHOICE[t['result']])
+            if t.get('resolution_note'): st.write(t['resolution_note'])
 with c:
     if not registered: st.info('游客记录可能随浏览器会话结束而丢失，建议注册绑定当前身份。登录其他已有账号不会自动合并游客记录。')
     mine=[(t,vm[t['id']]) for t in topics if t['id'] in vm]
