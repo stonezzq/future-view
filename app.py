@@ -1,12 +1,26 @@
+from pathlib import Path
 import logging
 from datetime import datetime, timezone, timedelta
 import pandas as pd
 import streamlit as st
 from supabase import create_client
 
-st.set_page_config(page_title='世界怎么看', page_icon='🌏')
+st.set_page_config(page_title='世界怎么看', page_icon='🌏', layout='centered', initial_sidebar_state='collapsed')
+st.markdown("""<style>
+.block-container {max-width: 780px; padding-top: 2.5rem; padding-bottom: 3rem;}
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius: 16px;}
+[data-testid="stMetricValue"] {font-size: 1.8rem;}
+.stButton button {min-height: 44px; border-radius: 10px;}
+.stTabs [data-baseweb="tab"] {font-weight: 600;}
+@media(max-width: 600px) {
+.block-container {padding: 2.5rem 1rem 2rem;}
+[data-testid="stMetricValue"] {font-size: 1.5rem;}
+h2 {font-size: 1.25rem !important;}
+}
+</style>""", unsafe_allow_html=True)
 st.title('世界怎么看')
-st.caption('先留下自己的判断，再看市场怎么想。无资金交易。')
+st.caption('预见未来，验证你的判断。')
+st.caption('独立判断 · 观察市场 · 等待结果 | 无资金交易')
 log = logging.getLogger(__name__)
 CHOICE = {'yes':'会','no':'不会','unsure':'暂不判断','void':'取消'}
 
@@ -49,8 +63,7 @@ if user and not anonymous and email_now and getattr(user,'email_confirmed_at',No
     pending = None
     st.session_state.pop('pending_email',None)
 registered = bool(user and not anonymous and email_now and getattr(user,'email_confirmed_at',None))
-with st.sidebar:
-    st.header('我的账号')
+with st.expander('我的账号 · 已登录' if registered else '我的账号 · 登录 / 注册'):
     if registered:
         st.success('已登录')
         st.write(email_now)
@@ -103,25 +116,47 @@ now=datetime.now(timezone.utc)
 active=[t for t in topics if not t['result'] and dt(t['deadline'])>now]
 a,b,c=st.tabs(['今日预测','结果揭晓','我的成绩'])
 with a:
-    st.caption(f'当前 {len(active)} 个有效话题')
+    done = sum(t['id'] in vm for t in active)
+    st.markdown('### 今天，你怎么看？')
+    st.caption(f'{now.astimezone(timezone(timedelta(hours=8))):%Y年%m月%d日} · 北京时间')
+    st.progress(done / len(active) if active else 0)
+    st.caption(f'已参与 {done} / {len(active)} 个有效话题')
+    categories = sorted({t['category'] for t in active if t.get('category')})
+    category = st.selectbox('话题分类', ['全部'] + categories)
+    only_new = st.checkbox('只看未参与的话题')
+    visible = [t for t in active if (category == '全部' or t.get('category') == category) and (not only_new or t['id'] not in vm)]
+    if active and not visible: st.info('当前筛选条件下没有话题。')
     if not active: st.info('等待管理员发布新话题。')
-    for t in active[:10]:
+    for t in visible:
         with st.container(border=True):
-            st.caption(t['category']); st.subheader(t['title']); st.caption('截止：'+local(t['deadline'])+'（北京时间）')
+            remaining = (dt(t['deadline']) - now).total_seconds()
+            countdown = f'剩余约 {int(remaining // 86400)} 天' if remaining >= 86400 else '不足24小时'
+            st.caption(f"{t['category']}  ·  {countdown}")
+            cover = Path(__file__).resolve().parent / 'images' / (str(t['id']) + '.webp')
+            if cover.is_file():
+                st.image(str(cover), use_container_width=True)
+                st.caption('AI生成示意图，不代表预测结果')
+            st.subheader(t['title'])
+            st.caption('截止：'+local(t['deadline'])+'（北京时间）')
+            if t.get('description'): st.write(t['description'])
+            elif t.get('theme'): st.caption('关注焦点：'+str(t['theme']))
             with st.expander('结果判定规则'): st.write(t['rules'])
             if t['id'] not in vm:
-                for col,(label,val) in zip(st.columns(3),[('会','yes'),('不会','no'),('暂不判断','unsure')]):
-                    if col.button(label,key=t['id']+val,disabled=not uid):
+                for col,(label,val) in zip([*st.columns(2),st],[('会','yes'),('不会','no'),('暂不判断','unsure')]):
+                    if col.button(label,key=t['id']+val,disabled=not uid,use_container_width=True):
                         try: s.table('votes').insert({'topic_id':t['id'],'user_id':uid,'choice':val}).execute(); st.rerun()
                         except Exception: st.error('投票未保存，请刷新重试。')
-                st.caption('投票后揭晓')
+                st.caption('先做出独立判断，再解锁海外市场概率与本站观点。')
             else:
-                st.caption('你的判断：'+CHOICE[vm[t['id']]['choice']])
+                st.success('已记录 · 你的判断：'+CHOICE[vm[t['id']]['choice']])
                 try: r=s.rpc('reveal',{'p_id':t['id']}).execute().data
                 except Exception: st.warning('结果暂时无法读取，请稍后重试。'); continue
-                h=r['history']; n=r['yes']+r['no']; x,y=st.columns(2)
-                x.metric('海外市场概率',f"{h[-1]['probability']:.0%}" if h and h[-1]['probability'] is not None else '暂无')
-                y.metric('本站看好比例',f"{r['yes']/n:.0%}" if n else '暂无')
+                h=sorted(r['history'] or [], key=lambda row: row['day']); n=r['yes']+r['no']; x,y=st.columns(2)
+                delta = None
+                if len(h)>=2 and h[-1]['probability'] is not None and h[-2]['probability'] is not None:
+                    delta = f"{(float(h[-1]['probability'])-float(h[-2]['probability']))*100:+.1f} 个百分点"
+                x.metric('海外市场概率',f"{float(h[-1]['probability']):.1%}" if h and h[-1]['probability'] is not None else '暂无',delta=delta)
+                y.metric('本站赞同比例',f"{r['yes']/n:.0%}" if n else '暂无')
                 st.caption(f'有效判断 {n} 人；暂不判断 {r["unsure"]} 人。本站投票比例不代表总体民意。')
                 if h:
                     st.caption('数据日期：'+h[-1]['day'])
@@ -129,7 +164,13 @@ with a:
                     if len(df)>=2:
                         df['概率 (%)']=df['probability'].astype(float)*100
                         df['日期']=pd.to_datetime(df['day'])
-                        st.line_chart(df.set_index('日期')['概率 (%)'])
+                        import altair as alt
+                        chart = alt.Chart(df).mark_line(point=True).encode(
+                            x=alt.X('日期:T', title=None, axis=alt.Axis(format='%m/%d')),
+                            y=alt.Y('概率 (%):Q', scale=alt.Scale(domain=[0,100]), title='概率 (%)'),
+                            tooltip=[alt.Tooltip('日期:T',format='%Y-%m-%d'),alt.Tooltip('概率 (%):Q',format='.1f')]
+                        ).properties(height=180)
+                        st.altair_chart(chart,use_container_width=True)
                     else: st.caption('历史数据不足两天，暂不绘制趋势图。')
 with b:
     resolved=[t for t in topics if t['result']]
