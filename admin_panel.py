@@ -15,25 +15,33 @@ def panel(s):
     except Exception:
         st.error('后台读取失败，请检查升级SQL及权限。'); return
     st.caption(f'话题 {len(topics)} 个 · 投票记录 {sum(counts.values())} 条（不是独立访客数）')
-    mode=st.radio('操作',['候选话题','新增话题','管理与结算'],horizontal=True)
+    if st.session_state.pop('switch_to_new',False):
+        st.session_state.admin_mode='新增话题'
+        st.session_state.new_market_id=st.session_state.get('selected_market_id','')
+    mode=st.radio('操作',['候选话题','新增话题','管理与结算'],horizontal=True,key='admin_mode')
     if mode=='候选话题':
-        if st.button('获取海外热门候选'):
-            try:
-                r=requests.get(BASE,params={'active':'true','closed':'false','limit':100,'order':'volume','ascending':'false'},timeout=30); r.raise_for_status()
-                rows=[]
-                for m in r.json():
-                    o=m.get('outcomes',[]); o=json.loads(o) if isinstance(o,str) else o
-                    if set(o)=={'Yes','No'} and str(m['id']) not in counts: rows.append(m)
-                st.session_state.candidates=rows
-            except Exception: st.error('候选获取失败，请稍后重试。')
-        rows=st.session_state.get('candidates',[])
+        from topic_picker import pick
+        st.caption('只推荐匹配国内媒体标题的全新话题；评分为规则估算，不代表真实阅读量。')
+        if st.button('获取国内热点候选'):
+            with st.spinner('获取国内热点、核对已有话题并搜索海外市场…'):
+                rows,warnings=pick(topics)
+                st.session_state.smart_candidates=rows
+                st.session_state.smart_warnings=warnings
+        for w in st.session_state.get('smart_warnings',[]): st.warning(w)
+        rows=[m for m in st.session_state.get('smart_candidates',[]) if str(m['id']) not in counts]
+        st.caption(f'符合条件的新话题：{len(rows)} 个')
         for m in rows:
-            with st.expander(str(m.get('question',''))):
+            with st.expander(f"{m['score']}分 · {m['label']} · {m['question']}"):
+                st.write('海外概率：'+f"{m['p']:.1%}")
+                st.write('国内媒体匹配：')
+                for src,h in m['matches']: st.write(src+'：'+h)
                 st.write('ID: '+str(m['id'])); st.write(m.get('endDate')); st.write(m.get('description',''))
-                st.caption('请人工审核相关性、规则及合规性；不自动发布。')
+                if st.button('选用此话题',key='pick_'+str(m['id'])):
+                    st.session_state.selected_market_id=str(m['id']); st.session_state.market=m
+                    st.session_state.switch_to_new=True; st.rerun()
         return
     if mode=='新增话题':
-        mid=st.text_input('海外市场 ID').strip()
+        mid=st.text_input('海外市场 ID',value=st.session_state.pop('selected_market_id',''),key='new_market_id').strip()
         if st.button('核实市场并读取原始规则'):
             try:
                 if not mid.isdigit(): raise ValueError()
@@ -50,6 +58,7 @@ def panel(s):
         with st.form('new_topic'):
             title=st.text_input('中文标题'); category=st.text_input('分类'); theme=st.text_input('唯一主题'); rules=st.text_area('中文判定规则'); day=st.date_input('截止日期（北京）',deadline.date()); clock=st.time_input('截止时间（北京）',deadline.time()); ok=st.form_submit_button('保存为未发布草稿')
         if ok:
+            if mid in counts: st.error('该话题已存在。'); return
             if not all(x.strip() for x in (title,category,theme,rules)) or datetime.combine(day,clock,TZ)<=datetime.now(TZ): st.error('请完整填写且截止时间必须在未来。'); return
             try: s.table('topics').insert(dict(id=mid,title=title,category=category,theme=theme,rules=rules,deadline=datetime.combine(day,clock,TZ).isoformat(),published=False)).execute(); st.session_state.pop('market',None); st.rerun()
             except Exception: st.error('保存失败，检查ID或主题是否重复。')
