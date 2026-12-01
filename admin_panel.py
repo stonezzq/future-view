@@ -21,7 +21,7 @@ def panel(s):
     mode=st.radio('操作',['候选话题','新增话题','管理与结算'],horizontal=True,key='admin_mode')
     if mode=='候选话题':
         from topic_picker import pick
-        st.caption('只推荐匹配国内媒体标题的全新话题；评分为规则估算，不代表真实阅读量。')
+        st.caption('候选依据国内媒体关键词匹配，不代表事件本身已上热搜；评分为规则估算。')
         if st.button('获取国内热点候选'):
             with st.spinner('获取国内热点、核对已有话题并搜索海外市场…'):
                 rows,warnings=pick(topics)
@@ -33,7 +33,7 @@ def panel(s):
         for m in rows:
             with st.expander(f"{m['score']}分 · {m['label']} · {m['question']}"):
                 st.write('海外概率：'+f"{m['p']:.1%}")
-                st.write('国内媒体匹配：')
+                st.write('国内媒体关键词匹配（请人工核实事件相关性）：')
                 for src,h in m['matches']: st.write(src+'：'+h)
                 st.write('ID: '+str(m['id'])); st.write(m.get('endDate')); st.write(m.get('description',''))
                 if st.button('选用此话题',key='pick_'+str(m['id'])):
@@ -82,7 +82,7 @@ def panel(s):
     if t.get('result'): st.info('已结算：'+str(t['result'])+' · '+str(t.get('resolution_note') or '')); return
     if datetime.fromisoformat(t['deadline'].replace('Z','+00:00'))>datetime.now(timezone.utc): st.info('截止后才可结算。'); return
     with st.form('resolve_'+mid):
-        result=st.radio('最终结果',['yes','no','void'],format_func=lambda x:{'yes':'发生','no':'未发生','void':'取消'}[x]); note=st.text_area('结果依据及来源链接'); confirm=st.checkbox('已核对原始判定规则，确认结算'); go=st.form_submit_button('确认结算')
+        result=st.radio('最终结果',['yes','no','void'],format_func=lambda x:{'yes':'发生','no':'未发生','void':'取消'}[x]); note=st.text_area('结果依据及来源链接'); confirm=st.checkbox('已核对原始判定规则，确认结算'); st.caption('结算时将自动为符合条件的注册用户发放10积分；结算结果不可直接修改。'); go=st.form_submit_button('确认结算')
     if go:
         if not confirm or not note.strip(): st.error('请填写依据并确认。'); return
         try: s.table('topics').update({'result':result,'resolution_note':note,'resolved_at':datetime.now(timezone.utc).isoformat()}).eq('id',mid).is_('result','null').execute(); st.rerun()

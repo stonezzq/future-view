@@ -21,6 +21,10 @@ h2 {font-size: 1.25rem !important;}
 st.title('世界怎么看')
 st.caption('预见未来，验证你的判断。')
 st.caption('独立判断 · 观察市场 · 等待结果 | 无资金交易')
+with st.container(border=True):
+    st.markdown('**关于数据来源 · Polymarket**')
+    st.caption('Polymarket 是国际预测市场平台，涵盖经济、科技、商业、体育等未来事件，其市场价格反映参与者的集体预期。本站每日同步其公开市场数据，供读者独立判断和比较。')
+    st.caption('每日北京时间08:00计划同步 · 本站与 Polymarket 无官方隶属关系。')
 log = logging.getLogger(__name__)
 CHOICE = {'yes':'会','no':'不会','unsure':'暂不判断','void':'取消'}
 
@@ -122,7 +126,7 @@ if is_admin and st.sidebar.checkbox('进入运营后台'):
     from admin_panel import panel
     panel(s)
     st.stop()
-a,b,c=st.tabs(['今日预测','结果揭晓','我的成绩'])
+a,b,c,d=st.tabs(['今日预测','结果揭晓','我的成绩','排行榜'])
 with a:
     done = sum(t['id'] in vm for t in active)
     st.markdown('### 今天，你怎么看？')
@@ -157,7 +161,7 @@ with a:
                     if col.button(label,key=t['id']+val,disabled=not uid,use_container_width=True):
                         try: s.table('votes').insert({'topic_id':t['id'],'user_id':uid,'choice':val}).execute(); st.rerun()
                         except Exception: st.error('投票未保存，请刷新重试。')
-                st.caption('先做出独立判断，再解锁海外市场概率与本站观点。')
+                st.caption('先做出独立判断，再解锁海外市场概率与本站观点。注册用户在结算时预测正确可获10积分。')
             else:
                 st.success('已记录 · 你的判断：'+CHOICE[vm[t['id']]['choice']])
                 try: r=s.rpc('reveal',{'p_id':t['id']}).execute().data
@@ -170,7 +174,9 @@ with a:
                 y.metric('本站赞同比例',f"{r['yes']/n:.0%}" if n else '暂无')
                 st.caption(f'有效判断 {n} 人；暂不判断 {r["unsure"]} 人。本站投票比例不代表总体民意。')
                 if h:
-                    st.caption('数据日期：'+h[-1]['day'])
+                    st.caption('海外概率来源：Polymarket · 数据日期：'+h[-1]['day'])
+                    if (datetime.now(timezone(timedelta(hours=8))).date()-datetime.fromisoformat(h[-1]['day']).date()).days>2:
+                        st.warning('数据可能延迟，请留意最后更新日期。')
                     df=pd.DataFrame(h).dropna(subset=['probability'])
                     if len(df)>=2:
                         df['概率 (%)']=df['probability'].astype(float)*100
@@ -191,6 +197,34 @@ with b:
             st.write(t['title']); st.write('最终结果：'+CHOICE[t['result']])
             if t.get('resolution_note'): st.write(t['resolution_note'])
 with c:
+    awards=[]
+    points_ok=False
+    if registered:
+        try:
+            offset=0
+            while True:
+                batch=s.table('prediction_points').select('topic_id,points,awarded_at').order('awarded_at',desc=True).order('topic_id').range(offset,offset+499).execute().data
+                awards.extend(batch)
+                if len(batch)<500: break
+                offset+=500
+            points_ok=True
+        except Exception: st.warning('积分暂不可用，请检查 V1.4 数据库升级。')
+    if points_ok:
+        total=sum(x['points'] for x in awards)
+        levels=[(0,'未来观察者'),(100,'预测达人'),(500,'趋势洞察者'),(1000,'资深预测家'),(3000,'未来智者'),(10000,'预测大师')]
+        idx=max(i for i,(threshold,_) in enumerate(levels) if total>=threshold)
+        st.metric('累计预测积分',total)
+        st.write(f'Lv.{idx+1} · {levels[idx][1]}')
+        if idx+1<len(levels):
+            lo,hi=levels[idx][0],levels[idx+1][0]
+            st.progress((total-lo)/(hi-lo)); st.caption(f'距离下一级还需 {hi-total} 分')
+        st.caption('积分仅用于荣誉展示，不可兑换、转让或提现。')
+        with st.expander('积分明细'):
+            titles={t['id']:t['title'] for t in topics}
+            if not awards: st.caption('暂无积分记录')
+            for award in awards:
+                st.write(titles.get(award['topic_id'],'历史话题')+' · +10')
+                st.caption(local(award['awarded_at']))
     if not registered: st.info('游客记录可能随浏览器会话结束而丢失，建议注册绑定当前身份。登录其他已有账号不会自动合并游客记录。')
     mine=[(t,vm[t['id']]) for t in topics if t['id'] in vm]
     scored=[(t,v) for t,v in mine if t['result'] in ('yes','no') and v['choice'] in ('yes','no')]
@@ -207,3 +241,16 @@ with c:
             else:
                 st.write('最终结果：'+CHOICE[t['result']])
                 st.write('不计分' if t['result']=='void' or v['choice']=='unsure' else '正确' if t['result']==v['choice'] else '错误')
+
+with d:
+    st.subheader('预测达人排行榜')
+    st.caption('按结算获得的荣誉积分排序；仅展示匿名代号。')
+    period=st.radio('榜单',['本月榜','历史总榜'],horizontal=True)
+    if not uid: st.info('请登录后查看。')
+    else:
+        try:
+            leaders=s.rpc('prediction_leaderboard',{'p_month':period=='本月榜'}).execute().data
+            if not leaders: st.info('暂无已获得积分的用户。')
+            for i,row in enumerate(leaders,1):
+                x,y=st.columns([3,1]); x.write(f"{i}. {row['alias']}"); y.write(f"{row['total']} 分")
+        except Exception: st.warning('排行榜暂不可用，请检查 V1.4 数据库升级。')

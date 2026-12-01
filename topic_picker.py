@@ -9,7 +9,7 @@ SOURCES={'百度热搜':'https://top.baidu.com/api/board?platform=wise&tab=realt
 def news(name,url):
     r=requests.get(url,timeout=12,headers={'User-Agent':'Mozilla/5.0'}); r.raise_for_status()
     if name=='百度热搜':
-        data=r.json(); return [x['word'] for c in data['data']['cards'] for x in c.get('content',[]) if x.get('word')]
+        data=r.json(); return list(dict.fromkeys(str(x.get('word') or x.get('query') or x.get('title')).strip() for c in data['data']['cards'] for x in c.get('content',[]) if isinstance(x,dict) and (x.get('word') or x.get('query') or x.get('title'))))
     root=ET.fromstring(r.content); return [x.text for x in root.findall('.//item/title') if x.text][:60]
 def arr(x): return json.loads(x) if isinstance(x,str) else x or []
 def norm(x): return re.sub(r'[^a-z0-9\u4e00-\u9fff]','',str(x).lower())
@@ -55,14 +55,20 @@ def pick(topics):
                     days=(datetime.fromisoformat(m['endDate'].replace('Z','+00:00'))-datetime.now(timezone.utc)).total_seconds()/86400
                     if not 2<=days<=180: continue
                     p=float(arr(m['outcomePrices'])[arr(m['outcomes']).index('Yes')]); vol=float(m.get('volume') or 0)
-                    if not .1<=p<=.9: continue
-                    score=min(40,20+5*len(match)+5*(len(set(s for s,h in match))-1))+30+(15 if .2<=p<=.8 else 7)+(10 if vol>=100000 else 5 if vol>=10000 else 0)+(5 if 7<=days<=90 else 2)
-                    if score<75: continue
+                    if not .2<=p<=.8: continue
+                    if re.search(r'\band\b.*(?:market cap|stock price)|gross margin.*(?:under|between)|millennium|riemann',question,re.I): continue
+                    score=min(40,10+3*len(set(h for s,h in match))+8*(len(set(s for s,h in match))-1))+25+(15 if .2<=p<=.8 else 7)+(10 if vol>=100000 else 5 if vol>=10000 else 0)+(5 if 7<=days<=90 else 2)
+                    if score<60: continue
                     seen.add(mid); rows.append(dict(m,score=score,label=label,matches=match[:5],p=p,days=days))
                 except (ValueError,KeyError,TypeError,IndexError): continue
-    out=[]; used=set(); names=[]
+    out=[]; used=set(); names=[]; companies=set(); groups={}
     for m in sorted(rows,key=lambda m:m['score'],reverse=True):
         ek=eventkey(m); n=norm(m['question'])
         if (ek and ek in used) or any(SequenceMatcher(None,n,x).ratio()>=.83 for x in names): continue
+        q=m['question']; company=next((label for label,term,_ in KEYS if label in {'阿里巴巴','英伟达','特斯拉','苹果','DeepSeek','OpenAI','谷歌','SpaceX','小米','华为','比亚迪'} and re.search(r'\b'+re.escape(term)+r'\b',q,re.I)),None)
+        group='科技' if company or m['label']=='人工智能' else m['label']
+        if company in companies or groups.get(group,0)>=2: continue
+        if company: companies.add(company)
+        groups[group]=groups.get(group,0)+1
         used.add(ek); names.append(n); out.append(m)
-    return out[:15],warnings
+    return out[:10],warnings
